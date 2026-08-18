@@ -156,6 +156,20 @@ tr:last-child td{border-bottom:none}
 
 @media(max-width:390px){.metrics{grid-template-columns:repeat(2,1fr)}.form-grid{grid-template-columns:1fr}.full{grid-column:1}.content{padding:12px}.card{padding:14px}}
 
+/* WINNER ROULETTE */
+.winner-modal{position:fixed;inset:0;background:rgba(0,0,0,0.80);z-index:200;display:flex;align-items:center;justify-content:center;padding:20px}
+.winner-modal-inner{background:var(--surface);border-radius:24px;padding:28px 24px 24px;text-align:center;max-width:340px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,0.4)}
+.roulette-wrap{position:relative;width:220px;height:220px;margin:0 auto 20px}
+.roulette-canvas{width:220px;height:220px}
+.roulette-arrow{position:absolute;top:-12px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:12px solid transparent;border-right:12px solid transparent;border-top:22px solid var(--red);filter:drop-shadow(0 2px 4px rgba(0,0,0,0.3))}
+.roulette-center{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:36px;height:36px;background:var(--surface);border-radius:50%;border:3px solid var(--border-strong)}
+.winner-reveal{opacity:0;transition:opacity .6s;margin-top:4px}
+.winner-reveal.show{opacity:1}
+.winner-name{font-size:28px;font-weight:800;color:var(--green);letter-spacing:-1px;margin:4px 0}
+.winner-delta{font-size:18px;font-weight:700;color:var(--green);margin:2px 0 8px}
+.winner-sub{font-size:13px;color:var(--text3);margin-bottom:18px}
+.winner-close{width:100%;padding:12px;background:var(--green);color:#fff;border:none;border-radius:var(--radius);font-size:15px;font-weight:600;cursor:pointer}
+
 /* FOTO */
 .foto-upload-btn{display:flex;align-items:center;justify-content:center;gap:8px;padding:10px;border:1.5px dashed var(--border-strong);border-radius:var(--radius);background:var(--surface2);color:var(--text3);font-size:13px;cursor:pointer;min-height:44px;width:100%;margin-top:8px}
 .foto-upload-btn:hover{border-color:var(--green);color:var(--green)}
@@ -496,7 +510,11 @@ function renderEingabe(){
   if(!inputDay){
     inputArea=`<div class="card"><div class="locked-box">🔒 Eingabe nur am Stichtag (${CURRENT_ROUND}) möglich.</div></div>`;
   }else if(myDone){
-    inputArea=`<div class="card"><div class="done-box">✅ Du hast <strong>${submissions[currentUser].toFixed(1)} kg</strong> eingetragen.${allDone?' Alle sind dabei!':' Warte auf die anderen...'}</div></div>`;
+    const canCorrect=!allSubmitted();
+    inputArea=`<div class="card">
+      <div class="done-box">✅ Du hast <strong>${submissions[currentUser].toFixed(1)} kg</strong> eingetragen.${allSubmitted()?' Alle sind dabei!':' Warte auf die anderen...'}</div>
+      ${canCorrect?`<button class="btn-sm btn-outline" style="margin-top:10px;font-size:13px" onclick="correctWeight()">✏️ Korrigieren</button>`:''}
+    </div>`;
   }else{
     inputArea=`<div class="card"><h3>⚖️ Gewicht eintragen — ${CURRENT_ROUND}</h3>
       <div class="field" style="margin-bottom:12px"><label>Dein Gewicht (kg)</label>
@@ -515,6 +533,8 @@ function renderEingabe(){
       reveal+=`<tr><td><strong>${p}</strong>${p===bestP?' <span class="winner-tag">🏆</span>':''}</td><td>${prv.toFixed(1)} kg</td><td>${cur.toFixed(1)} kg</td><td class="${d<0?'delta-neg':d>0?'delta-pos':''}" style="text-align:right">${d>0?'+':''}${d.toFixed(1)} kg</td></tr>`;
     });
     reveal+='</tbody></table></div></div>';
+    // Runde abschliessen (einmalig, wenn noch nicht gespeichert)
+    finalizeRound(bestP, bestDelta);
   }else if(myDone){
     reveal=`<div class="card"><div class="locked-box">👁️ Gewichte sichtbar, sobald alle eingegeben haben.</div></div>`;
   }
@@ -525,6 +545,13 @@ async function saveWeight(){
   if(!val||val<30){alert('Bitte ein gültiges Gewicht eingeben.');return;}
   try{await db.ref(`rounds/${CURRENT_ROUND}/${currentUser}`).set(val);}
   catch(e){alert('Fehler: '+e.message);}
+}
+
+// Gewicht korrigieren solange nicht alle fertig
+async function correctWeight(){
+  if(allSubmitted()){alert('Alle haben bereits eingegeben — Korrektur nicht mehr möglich.');return;}
+  await db.ref(`rounds/${CURRENT_ROUND}/${currentUser}`).remove();
+  renderEingabe();
 }
 
 // ── Tab: Dashboard ─────────────────────────────────────────────────
@@ -852,6 +879,140 @@ async function adminAddRow(){
     alert('✅ Runde hinzugefügt!');
     renderAdmin();
   }catch(e){alert('Fehler: '+e.message);}
+}
+
+// ── Runde abschliessen ───────────────────────────────────────────
+let roundFinalized=false; // verhindert mehrfaches Ausführen pro Session
+
+async function finalizeRound(winner, delta){
+  // Prüfen ob Runde bereits abgeschlossen (in Firebase)
+  const snap=await db.ref('config/finalizedRounds/'+CURRENT_ROUND.replace(/-/g,'_')).get();
+  if(snap.val()) return; // bereits abgeschlossen
+
+  // Einmalig ausführen
+  try{
+    // 1. Sieger + Gewichte in historical speichern
+    const roundData={date:CURRENT_ROUND, winner};
+    PLAYERS.forEach(p=>{roundData[p]=submissions[p];});
+    await db.ref('historical/'+CURRENT_ROUND.replace(/-/g,'_')).set(roundData);
+
+    // 2. Als abgeschlossen markieren
+    await db.ref('config/finalizedRounds/'+CURRENT_ROUND.replace(/-/g,'_')).set(true);
+
+    // 3. Nächsten Stichtag berechnen und setzen
+    const next=calcNextRound(CURRENT_ROUND);
+    if(next) await db.ref('config/currentRound').set(next);
+
+    // 4. Winner Banner zeigen
+    showWinnerBanner(winner, delta);
+  }catch(e){console.error('Finalize error:',e);}
+}
+
+function calcNextRound(current){
+  // Nächster letzter Tag übernächsten Monat (2-Monats-Rhythmus)
+  const d=new Date(current+'T00:00:00');
+  d.setMonth(d.getMonth()+2);
+  // Letzter Tag dieses Monats
+  const last=new Date(d.getFullYear(), d.getMonth()+1, 0);
+  return last.toISOString().slice(0,10);
+}
+
+function showWinnerBanner(winner, delta){
+  if(document.getElementById('winnerModal'))return;
+  const deltaStr=delta<0?'−'+Math.abs(delta).toFixed(1)+' kg':'';
+  const modal=document.createElement('div');
+  modal.className='winner-modal';
+  modal.id='winnerModal';
+  modal.innerHTML=`
+    <div class="winner-modal-inner">
+      <div style="font-size:13px;color:var(--text3);font-weight:500;margin-bottom:14px;text-transform:uppercase;letter-spacing:.5px">Wer hat gewonnen?</div>
+      <div class="roulette-wrap">
+        <div class="roulette-arrow"></div>
+        <canvas class="roulette-canvas" id="rouletteCanvas" width="220" height="220"></canvas>
+        <div class="roulette-center"></div>
+      </div>
+      <div class="winner-reveal" id="winnerReveal">
+        <div class="winner-name">🏆 ${winner}</div>
+        <div class="winner-delta">${deltaStr}</div>
+        <div class="winner-sub">Glückwunsch! Die anderen zahlen das Essen. 🍽️</div>
+      </div>
+      <button class="winner-close hidden" id="winnerCloseBtn" onclick="document.getElementById('winnerModal').remove()">🎊 Weiter</button>
+    </div>`;
+  document.body.appendChild(modal);
+  startRoulette(winner);
+}
+
+function startRoulette(winner){
+  const canvas=document.getElementById('rouletteCanvas');
+  const ctx=canvas.getContext('2d');
+  const W=220,cx=W/2,cy=W/2,r=100;
+  const segments=PLAYERS.length;
+  const segAngle=(2*Math.PI)/segments;
+  const colors=['#2a78d6','#1baf7a','#eda100'];
+  const winnerIdx=PLAYERS.indexOf(winner);
+
+  function drawWheel(rotation){
+    ctx.clearRect(0,0,W,W);
+    PLAYERS.forEach((p,i)=>{
+      const start=rotation+i*segAngle;
+      const end=start+segAngle;
+      ctx.beginPath();
+      ctx.moveTo(cx,cy);
+      ctx.arc(cx,cy,r,start,end);
+      ctx.closePath();
+      ctx.fillStyle=colors[i];
+      ctx.fill();
+      ctx.strokeStyle='rgba(255,255,255,0.3)';
+      ctx.lineWidth=2;
+      ctx.stroke();
+      // Text
+      ctx.save();
+      ctx.translate(cx,cy);
+      ctx.rotate(start+segAngle/2);
+      ctx.fillStyle='#fff';
+      ctx.font='bold 15px -apple-system,sans-serif';
+      ctx.textAlign='right';
+      ctx.fillText(p, r-14, 5);
+      ctx.restore();
+    });
+    // Rand
+    ctx.beginPath();
+    ctx.arc(cx,cy,r,0,2*Math.PI);
+    ctx.strokeStyle='rgba(255,255,255,0.15)';
+    ctx.lineWidth=3;
+    ctx.stroke();
+  }
+
+  // Ziel: winner zeigt nach oben (Pfeil = -PI/2)
+  // Segment i zeigt oben wenn rotation = -PI/2 - (winnerIdx*segAngle + segAngle/2)
+  const targetRotation = -Math.PI/2 - (winnerIdx*segAngle + segAngle/2);
+  const extraSpins = 6*2*Math.PI; // 6 Umdrehungen
+  const totalRotation = extraSpins + targetRotation;
+
+  let start=null;
+  const duration=4500; // ms
+  let currentRot=0;
+
+  function easeOut(t){return 1-Math.pow(1-t,4);}
+
+  function animate(ts){
+    if(!start)start=ts;
+    const elapsed=ts-start;
+    const progress=Math.min(elapsed/duration,1);
+    currentRot=easeOut(progress)*totalRotation;
+    drawWheel(currentRot);
+    if(progress<1){
+      requestAnimationFrame(animate);
+    }else{
+      // Reveal
+      setTimeout(()=>{
+        document.getElementById('winnerReveal').classList.add('show');
+        document.getElementById('winnerCloseBtn').classList.remove('hidden');
+      },400);
+    }
+  }
+  drawWheel(0);
+  requestAnimationFrame(animate);
 }
 
 // ── Foto Upload ──────────────────────────────────────────────────
