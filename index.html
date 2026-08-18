@@ -484,19 +484,19 @@ function renderEingabe(){
   }
   const myFotoKey=(CURRENT_ROUND+'_'+currentUser).replace(/-/g,'_');
   const myFotoUrl=fotoData[myFotoKey];
+  // Foto-Upload immer anzeigen
+  const fotoBlock=`<div class="card">
+    <h3>📷 Waagefoto</h3>
+    ${myFotoUrl?`<img class="foto-thumb-lg" src="${myFotoUrl}" onclick="openFotoModal('${myFotoUrl}')" alt="Mein Waagefoto"><br><button class="foto-upload-btn" style="margin-top:8px" onclick="document.getElementById('fotoInput').click()">🔄 Foto ersetzen</button>`:`<button class="foto-upload-btn" onclick="document.getElementById('fotoInput').click()">📷 Foto hochladen</button>`}
+    <div class="foto-progress hidden" id="fotoProgress"><div class="foto-progress-bar" id="fotoProgressBar" style="width:0%"></div></div>
+    <input type="file" id="fotoInput" accept="image/*" capture="environment" class="hidden" onchange="uploadFoto(this)">
+  </div>`;
+
   let inputArea='';
   if(!inputDay){
     inputArea=`<div class="card"><div class="locked-box">🔒 Eingabe nur am Stichtag (${CURRENT_ROUND}) möglich.</div></div>`;
   }else if(myDone){
-    inputArea=`<div class="card">
-      <div class="done-box">✅ Du hast <strong>${submissions[currentUser].toFixed(1)} kg</strong> eingetragen.${allDone?' Alle sind dabei!':' Warte auf die anderen...'}</div>
-      <div style="margin-top:12px">
-        <div style="font-size:12px;color:var(--text3);text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px">📷 Waagefoto</div>
-        ${myFotoUrl?`<img class="foto-thumb-lg" src="${myFotoUrl}" onclick="openFotoModal('${myFotoUrl}')" alt="Mein Waagefoto"><br><button class="foto-upload-btn" style="margin-top:6px" onclick="document.getElementById('fotoInput').click()">🔄 Foto ersetzen</button>`:`<button class="foto-upload-btn" onclick="document.getElementById('fotoInput').click()">📷 Waagefoto hochladen</button>`}
-        <div class="foto-progress hidden" id="fotoProgress"><div class="foto-progress-bar" id="fotoProgressBar" style="width:0%"></div></div>
-        <input type="file" id="fotoInput" accept="image/*" capture="environment" class="hidden" onchange="uploadFoto(this)">
-      </div>
-    </div>`;
+    inputArea=`<div class="card"><div class="done-box">✅ Du hast <strong>${submissions[currentUser].toFixed(1)} kg</strong> eingetragen.${allDone?' Alle sind dabei!':' Warte auf die anderen...'}</div></div>`;
   }else{
     inputArea=`<div class="card"><h3>⚖️ Gewicht eintragen — ${CURRENT_ROUND}</h3>
       <div class="field" style="margin-bottom:12px"><label>Dein Gewicht (kg)</label>
@@ -518,7 +518,7 @@ function renderEingabe(){
   }else if(myDone){
     reveal=`<div class="card"><div class="locked-box">👁️ Gewichte sichtbar, sobald alle eingegeben haben.</div></div>`;
   }
-  el.innerHTML=topBanner+statusRow+reminder+inputArea+reveal+buildWeightTable();
+  el.innerHTML=topBanner+statusRow+reminder+inputArea+fotoBlock+reveal+buildWeightTable();
 }
 async function saveWeight(){
   const val=parseFloat(document.getElementById('wInput').value);
