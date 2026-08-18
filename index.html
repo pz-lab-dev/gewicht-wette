@@ -549,8 +549,16 @@ function renderDashboard(){
       <div class="metric"><div class="metric-label">Letzte Runde</div><div class="metric-val" style="font-size:15px">${bestP}<br><span style="font-size:11px;color:var(--green)">${bestDelta<0?bestDelta.toFixed(1)+' kg':'-'}</span></div></div>
       <div class="metric"><div class="metric-label">Runden</div><div class="metric-val">${allRounds.length}</div></div>
     </div>
-    <div class="card" style="display:flex;justify-content:flex-end;padding:10px 14px;margin-bottom:12px">
-      <button class="btn-sm btn-outline" style="width:auto;margin-top:0;padding:8px 16px;font-size:13px" onclick="exportCSV()">⬇️ CSV exportieren</button>
+    <div class="card" style="padding:12px 16px;margin-bottom:12px">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+        <button class="btn-sm btn-outline" style="width:auto;margin-top:0;padding:8px 16px;font-size:13px" onclick="exportCSV()">⬇️ CSV exportieren</button>
+        <div style="display:flex;align-items:center;gap:8px">
+          <span style="font-size:11px;color:var(--text3)">🧪 Storage-Test:</span>
+          <button class="btn-sm btn-outline" style="width:auto;margin-top:0;padding:8px 12px;font-size:12px" onclick="document.getElementById('testFotoInput').click()">📷 Foto testen</button>
+          <input type="file" id="testFotoInput" accept="image/*" class="hidden" onchange="testStorageUpload(this)">
+        </div>
+      </div>
+      <div id="testFotoResult" style="margin-top:8px;font-size:12px;color:var(--text3)"></div>
     </div>
     <div class="card"><h3>Gewichtsverlauf (kg)</h3>
       <div style="display:flex;gap:12px;margin-bottom:10px;flex-wrap:wrap">
@@ -855,6 +863,26 @@ async function adminAddRow(){
 }
 
 // ── Foto Upload ──────────────────────────────────────────────────
+async function testStorageUpload(input){
+  const file=input.files[0];
+  if(!file)return;
+  const result=document.getElementById('testFotoResult');
+  result.innerHTML='⏳ Wird hochgeladen…';
+  try{
+    const compressed=await compressImage(file,400);
+    const ref=storage.ref('fotos/test_'+currentUser+'.jpg');
+    const task=ref.put(compressed);
+    task.on('state_changed',
+      snap=>{const pct=Math.round(snap.bytesTransferred/snap.totalBytes*100);result.innerHTML='⏳ '+pct+'%…';},
+      err=>{result.innerHTML='❌ Fehler: '+err.message;},
+      async()=>{
+        const url=await ref.getDownloadURL();
+        result.innerHTML=`✅ Funktioniert! <a href="${url}" target="_blank" style="color:var(--green)">Foto ansehen</a>`;
+      }
+    );
+  }catch(e){result.innerHTML='❌ '+e.message;}
+}
+
 async function uploadFoto(input){
   const file=input.files[0];
   if(!file)return;
