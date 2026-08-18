@@ -259,7 +259,12 @@ function startListening(){
     if(fbData){
       const map={};
       BASE_HISTORICAL.forEach(r=>map[r.date]={...r});
-      Object.values(fbData).forEach(r=>{if(r&&r.date)map[r.date]={...map[r.date],...r}});
+      Object.values(fbData).forEach(r=>{
+        if(r&&r.date){
+          if(r._deleted) delete map[r.date]; // gelöschte ausblenden
+          else map[r.date]={...map[r.date],...r};
+        }
+      });
       HISTORICAL=Object.values(map).sort((a,b)=>a.date.localeCompare(b.date));
     } else {
       HISTORICAL=[...BASE_HISTORICAL];
@@ -397,7 +402,12 @@ function switchTab(name,el){
 function isInputDay(){const t=new Date();t.setHours(0,0,0,0);return t.getTime()===new Date(CURRENT_ROUND+'T00:00:00').getTime();}
 function allSubmitted(){return PLAYERS.every(p=>submissions[p]!==undefined);}
 function getPending(){return PLAYERS.filter(p=>submissions[p]===undefined);}
-function fmtDate(d){return d?new Date(d+'T00:00:00').toLocaleDateString('de-CH',{day:'2-digit',month:'short',year:'numeric'}):'';}
+function fmtDate(d,short=false){
+  if(!d)return'';
+  const dt=new Date(d+'T00:00:00');
+  if(short)return dt.toLocaleDateString('de-CH',{day:'2-digit',month:'short',year:'numeric'});
+  return dt.toLocaleDateString('de-CH',{day:'2-digit',month:'2-digit',year:'numeric'});
+}
 
 // ── Gewichtstabelle ────────────────────────────────────────────────
 function buildWeightTable(){
@@ -411,7 +421,7 @@ function buildWeightTable(){
     const isLatest=i===0;
     const note=notesData[r.date.replace(/-/g,'_')];
     html+=`<tr style="${isLatest?'background:var(--surface2)':''}">`;
-    html+=`<td class="td-date">${r.date.slice(0,7)}${isLatest?' <span style="font-size:10px;color:var(--green);font-weight:700">NEU</span>':''}${note?'<div class="notiz-bubble">💬 '+note+'</div>':''}</td>`;
+    html+=`<td class="td-date">${fmtDate(r.date)}${isLatest?' <span style="font-size:10px;color:var(--green);font-weight:700">NEU</span>':''}${note?'<div class="notiz-bubble">💬 '+note+'</div>':''}</td>`;
     PLAYERS.forEach(p=>{
       const w=r[p];
       if(w===undefined||w===null){html+=`<td class="td-w" style="color:var(--text3)">—</td>`;return;}
@@ -492,7 +502,10 @@ function renderDashboard(){
   const allDone=allSubmitted();
   const allRounds=[...HISTORICAL];
   if(allDone)allRounds.push({date:CURRENT_ROUND,...submissions});
-  const labels=allRounds.map(r=>r.date.slice(0,7));
+  const labels=allRounds.map(r=>{
+    const dt=new Date(r.date+'T00:00:00');
+    return dt.toLocaleDateString('de-CH',{day:'2-digit',month:'2-digit',year:'2-digit'});
+  });
   const wins={PZu:0,CSt:0,VBa:0};
   allRounds.forEach(r=>{if(r.winner&&wins[r.winner]!==undefined)wins[r.winner]++;});
   const topW=Object.entries(wins).sort((a,b)=>b[1]-a[1])[0];
@@ -563,7 +576,7 @@ async function renderEssen(){
     ${pendingCount>0?`<div class="banner amber"><p>⏳ <strong>${pendingCount} Runden</strong> noch ohne Restaurant-Eintrag.</p></div>`:''}
     <div class="card"><h3>✏️ Essen eintragen</h3>
       <div class="form-grid">
-        <div class="field"><label>Runde</label><select id="eRound">${HISTORICAL.map(r=>`<option value="${r.date}">${r.date.slice(0,7)}</option>`).join('')}</select></div>
+        <div class="field"><label>Runde</label><select id="eRound">${HISTORICAL.map(r=>`<option value="${r.date}">${fmtDate(r.date)}</option>`).join('')}</select></div>
         <div class="field"><label>Restaurant</label><input type="text" id="eRestaurant" placeholder="bonabrasa"></div>
         <div class="field full"><label>Datum des Essens</label><input type="date" id="eDate"></div>
       </div>
@@ -572,10 +585,10 @@ async function renderEssen(){
     <div class="card"><h3>🏆 Alle Runden</h3><div class="table-wrap"><table>
       <thead><tr><th>Runde</th><th>Sieger</th><th>Restaurant</th><th>Datum</th></tr></thead><tbody>
         ${[...combined].reverse().map(r=>`<tr>
-          <td>${r.date.slice(0,7)}</td>
+          <td>${fmtDate(r.date)}</td>
           <td>${r.winner&&r.winner!=='—'?`<span class="winner-tag">${r.winner}</span>`:'—'}</td>
           <td style="font-size:12px">${r.restaurant||'<span style="color:var(--text3)">—</span>'}</td>
-          <td style="font-size:12px">${r.restaurantDate?r.restaurantDate.slice(0,10):'<span style="color:var(--text3)">—</span>'}</td>
+          <td style="font-size:12px">${r.restaurantDate?fmtDate(r.restaurantDate):'<span style="color:var(--text3)">—</span>'}</td>
         </tr>`).join('')}
       </tbody></table></div></div>`;
 }
@@ -692,11 +705,14 @@ function renderAdmin(){
   rows.forEach(r=>{
     const note=notesData[r.date.replace(/-/g,'_')]||'';
     rowsHTML+=`<tr id="row-${r.date}">
-      <td class="td-date">${r.date.slice(0,7)}</td>
+      <td class="td-date">${fmtDate(r.date)}</td>
       ${PLAYERS.map(p=>`<td class="td-w">${r[p]!==undefined?r[p].toFixed(1):'—'}</td>`).join('')}
       <td>${r.winner?`<span class="winner-tag">${r.winner}</span>`:'—'}</td>
       <td style="font-size:11px;color:var(--text3);max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${note||'—'}</td>
-      <td><button class="edit-btn" onclick="editRow('${r.date}')">✏️</button></td>
+      <td style="display:flex;gap:4px">
+        <button class="edit-btn" onclick="editRow('${r.date}')">✏️</button>
+        <button class="edit-btn" style="color:var(--red);border-color:var(--red)" onclick="deleteRow('${r.date}')">🗑</button>
+      </td>
     </tr>`;
   });
   el.innerHTML=`
@@ -741,7 +757,7 @@ function editRow(date){
   const note=notesData[date.replace(/-/g,'_')]||'';
   const row=document.getElementById('row-'+date);
   row.innerHTML=`
-    <td class="td-date" style="font-size:11px">${date.slice(0,7)}</td>
+    <td class="td-date" style="font-size:11px">${fmtDate(date)}</td>
     ${PLAYERS.map(p=>`<td><input type="number" id="e${p}-${date}" value="${r[p]||''}" step="0.1" min="30" max="300" style="width:58px;padding:4px 6px;border:0.5px solid var(--border-strong);border-radius:4px;background:var(--surface2);color:var(--text);font-size:12px" inputmode="decimal"></td>`).join('')}
     <td><select id="eW-${date}" style="padding:4px 6px;border:0.5px solid var(--border-strong);border-radius:4px;background:var(--surface2);color:var(--text);font-size:12px">
       <option value="">—</option>${PLAYERS.map(p=>`<option${r.winner===p?' selected':''}>${p}</option>`).join('')}
@@ -763,6 +779,16 @@ async function saveRow(date){
     if(note) await db.ref('notes/'+date.replace(/-/g,'_')).set(note);
     else await db.ref('notes/'+date.replace(/-/g,'_')).remove();
     alert('✅ Gespeichert!');
+  }catch(e){alert('Fehler: '+e.message);}
+}
+
+async function deleteRow(date){
+  if(!confirm(`Runde ${fmtDate(date)} wirklich löschen?\nDieser Eintrag wird permanent entfernt.`))return;
+  try{
+    // In Firebase als "gelöscht" markieren (überschreibt BASE_HISTORICAL)
+    await db.ref('historical/'+date.replace(/-/g,'_')).set({date, _deleted:true});
+    await db.ref('notes/'+date.replace(/-/g,'_')).remove();
+    alert('✅ Runde '+fmtDate(date)+' gelöscht.');
   }catch(e){alert('Fehler: '+e.message);}
 }
 
