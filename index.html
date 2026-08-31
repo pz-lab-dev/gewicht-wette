@@ -382,7 +382,8 @@ function doLogin(){
   startListening();
   startCountdown();
   checkNotifPermission();
-  switchTab('eingabe',document.querySelector('.tab'));
+  // Kurz warten damit Firebase CURRENT_ROUND laden kann, dann rendern
+  setTimeout(()=>switchTab('eingabe',document.querySelector('.tab')), 600);
 }
 function showErr(msg){const e=document.getElementById('loginErr');e.textContent=msg;e.classList.remove('hidden');}
 function doLogout(){
@@ -496,8 +497,8 @@ function renderEingabe(){
   const inputDay=isInputDay();
   let topBanner='';
   if(!inputDay){
-    const next=getNextDate();
-    const ds=next?next.toLocaleDateString('de-CH',{day:'2-digit',month:'long',year:'numeric'}):'—';
+    // CURRENT_ROUND direkt verwenden (kommt aus Firebase)
+    const ds=new Date(CURRENT_ROUND+'T00:00:00').toLocaleDateString('de-CH',{day:'2-digit',month:'long',year:'numeric'});
     topBanner=`<div class="banner amber"><p>📅 Kein Eingabetag. Nächster Stichtag: <strong>${ds}</strong></p></div>`;
   }
   let statusRow='<div class="status-row">';
