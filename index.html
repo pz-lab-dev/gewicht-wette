@@ -245,8 +245,8 @@ const db=firebase.database();
 const USERS={PZu:{pass:'pzu123'},CSt:{pass:'chris123'},VBa:{pass:'vitalij123'}};
 const PLAYERS=['PZu','CSt','VBa'];
 const COLORS={PZu:'#2a78d6',CSt:'#1baf7a',VBa:'#eda100'};
-const FUTURE_DATES=['2025-08-31','2025-10-31','2025-12-31','2026-02-28','2026-04-30','2026-06-30','2026-08-31','2026-10-31','2026-12-31'];
-let CURRENT_ROUND='2025-08-31';
+const FUTURE_DATES=['2025-08-31','2025-10-31','2025-12-31','2026-02-28','2026-04-30','2026-06-30','2026-08-31','2026-10-31','2026-12-31','2027-02-28','2027-04-30','2027-06-30','2027-08-31','2027-10-31','2027-12-31'];
+let CURRENT_ROUND='2026-08-31'; // Fallback: heute
 
 const BASE_HISTORICAL=[
   {date:'2023-06-01',PZu:87.4,CSt:85.1,VBa:116.2,winner:'CSt',restaurant:'bonabrasa',restaurantDate:''},
