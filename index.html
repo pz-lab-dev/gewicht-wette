@@ -276,13 +276,20 @@ const BASE_HISTORICAL=[
 let currentUser=null,charts={},cdTimer=null,submissions={},fotoData={};
 let HISTORICAL=[...BASE_HISTORICAL];
 let votingData={},notesData={};
+let roundListenRef=null,submissionsRound=null,historicalLoaded=false;
 
 // ── Firebase ──────────────────────────────────────────────────────
 function startListening(){
   db.ref('config/currentRound').on('value',snap=>{
     if(snap.val()) CURRENT_ROUND=snap.val();
-    db.ref('rounds/'+CURRENT_ROUND).on('value',snap2=>{
+    // Alte Runde abmelden, damit keine Eingaben in die neue Runde rutschen
+    if(roundListenRef)roundListenRef.off();
+    const round=CURRENT_ROUND;
+    submissions={};submissionsRound=null;
+    roundListenRef=db.ref('rounds/'+round);
+    roundListenRef.on('value',snap2=>{
       submissions=snap2.val()||{};
+      submissionsRound=round;
       refreshActiveTab();
     });
   });
@@ -301,6 +308,7 @@ function startListening(){
     } else {
       HISTORICAL=[...BASE_HISTORICAL];
     }
+    historicalLoaded=true;
     refreshActiveTab();
   });
   db.ref('voting').on('value',snap=>{
@@ -319,6 +327,8 @@ function startListening(){
 }
 function stopListening(){
   ['config/currentRound','rounds/'+CURRENT_ROUND,'historical','voting','notes','fotos'].forEach(p=>db.ref(p).off());
+  if(roundListenRef)roundListenRef.off();
+  roundListenRef=null;submissionsRound=null;historicalLoaded=false;
 }
 function refreshActiveTab(){
   const active=document.querySelector('.tab.active');
@@ -402,11 +412,10 @@ function doLogout(){
 
 // ── Countdown ──────────────────────────────────────────────────────
 function getNextDate(){
-  const all=[...FUTURE_DATES];
-  if(!all.includes(CURRENT_ROUND))all.push(CURRENT_ROUND);
-  all.sort();
+  // Immer der echte Stichtag, damit Countdown und Eingabe übereinstimmen
   const now=new Date();now.setHours(0,0,0,0);
-  return all.map(d=>new Date(d+'T00:00:00')).find(d=>d>=now)||null;
+  const next=new Date(CURRENT_ROUND+'T00:00:00');
+  return next>=now?next:null;
 }
 function startCountdown(){if(cdTimer)clearInterval(cdTimer);updateCountdown();cdTimer=setInterval(updateCountdown,1000);}
 function updateCountdown(){
@@ -449,6 +458,7 @@ function switchTab(name,el){
 function isInputDay(){const t=new Date();t.setHours(0,0,0,0);return t.getTime()===new Date(CURRENT_ROUND+'T00:00:00').getTime();}
 function allSubmitted(){return PLAYERS.every(p=>submissions[p]!==undefined);}
 function getPending(){return PLAYERS.filter(p=>submissions[p]===undefined);}
+function isoLocal(dt){return dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0')+'-'+String(dt.getDate()).padStart(2,'0');}
 function fmtDate(d,short=false){
   if(!d)return'';
   const dt=new Date(d+'T00:00:00');
@@ -513,7 +523,23 @@ function renderEingabe(){
   }
   // Foto-Upload immer anzeigen
   let inputArea='';
-  if(!inputDay){
+  const typed=document.getElementById('wInput')?.value||''; // Getipptes beim Neuzeichnen behalten
+  const lastRound=HISTORICAL[HISTORICAL.length-1];
+  if(!inputDay&&lastRound&&lastRound.date===isoLocal(new Date())){
+    // Runde heute abgeschlossen: Waagefoto kann noch nachgereicht werden
+    const url=fotoData[(lastRound.date+'_'+currentUser).replace(/-/g,'_')];
+    inputArea=`<div class="card">
+      <div class="done-box">✅ Runde vom ${fmtDate(lastRound.date)} ist abgeschlossen.</div>
+      <div class="foto-upload-area">
+        ${url?`<img class="foto-thumb-sm" src="${url}" onclick="openFotoModal('${url}')" alt="Waagefoto">`:''}
+        <label class="foto-btn">
+          ${url?'🔄 Foto ersetzen':'📷 Waagefoto hochladen'}
+          <input type="file" accept="image/*" style="display:none" onchange="uploadFoto(this,'${lastRound.date}')">
+        </label>
+      </div>
+      <div class="foto-progress hidden" id="fotoProgress"><div class="foto-progress-bar" id="fotoProgressBar" style="width:0%"></div></div>
+    </div>`;
+  }else if(!inputDay){
     inputArea=`<div class="card"><div class="locked-box">🔒 Eingabe nur am Stichtag (${CURRENT_ROUND}) möglich.</div></div>`;
   }else if(myDone){
     const canCorrect=!allSubmitted();
@@ -538,8 +564,9 @@ function renderEingabe(){
       <button class="btn-green" onclick="saveWeight()">Gewicht speichern</button></div>`;
   }
   let reveal='';
-  if(allDone){
-    const prev=HISTORICAL[HISTORICAL.length-1];
+  if(allDone&&historicalLoaded&&submissionsRound===CURRENT_ROUND){
+    // Vergleich immer mit der Runde VOR der aktuellen, nie mit sich selbst
+    const prev=HISTORICAL.filter(r=>r.date<CURRENT_ROUND).pop()||{};
     let bestDelta=Infinity,bestP='';
     PLAYERS.forEach(p=>{const d=submissions[p]-(prev[p]||submissions[p]);if(d<bestDelta){bestDelta=d;bestP=p;}});
     reveal=`<div class="card"><h3>🏆 Ergebnis dieser Runde</h3><div class="table-wrap"><table>
@@ -555,6 +582,7 @@ function renderEingabe(){
     reveal=`<div class="card"><div class="locked-box">👁️ Gewichte sichtbar, sobald alle eingegeben haben.</div></div>`;
   }
   el.innerHTML=topBanner+statusRow+reminder+inputArea+reveal+buildWeightTable();
+  const wi=document.getElementById('wInput');if(wi&&typed)wi.value=typed;
 }
 async function saveWeight(){
   const val=parseFloat(document.getElementById('wInput').value);
@@ -898,39 +926,35 @@ async function adminAddRow(){
 }
 
 // ── Runde abschliessen ───────────────────────────────────────────
-let roundFinalized=false; // verhindert mehrfaches Ausführen pro Session
+const finalizing={}; // pro Runde nur einmal pro Session ausführen
 
 async function finalizeRound(winner, delta){
-  // Prüfen ob Runde bereits abgeschlossen (in Firebase)
-  const snap=await db.ref('config/finalizedRounds/'+CURRENT_ROUND.replace(/-/g,'_')).get();
-  if(snap.val()) return; // bereits abgeschlossen
-
-  // Einmalig ausführen
+  const round=CURRENT_ROUND, key=round.replace(/-/g,'_');
+  if(finalizing[round])return;
+  finalizing[round]=true;
+  const roundData={date:round, winner};
+  PLAYERS.forEach(p=>{roundData[p]=submissions[p];});
   try{
-    // 1. Sieger + Gewichte in historical speichern
-    const roundData={date:CURRENT_ROUND, winner};
-    PLAYERS.forEach(p=>{roundData[p]=submissions[p];});
-    await db.ref('historical/'+CURRENT_ROUND.replace(/-/g,'_')).set(roundData);
-
-    // 2. Als abgeschlossen markieren
-    await db.ref('config/finalizedRounds/'+CURRENT_ROUND.replace(/-/g,'_')).set(true);
-
-    // 3. Nächsten Stichtag berechnen und setzen
-    const next=calcNextRound(CURRENT_ROUND);
-    if(next) await db.ref('config/currentRound').set(next);
-
-    // 4. Winner Banner zeigen
+    const snap=await db.ref('config/finalizedRounds/'+key).get();
+    if(snap.val())return; // bereits abgeschlossen
+    // Alles in einem Schritt speichern: Ergebnis, Abschluss, nächster Stichtag
+    await db.ref().update({
+      ['historical/'+key]:roundData,
+      ['config/finalizedRounds/'+key]:true,
+      'config/currentRound':calcNextRound(round)
+    });
     showWinnerBanner(winner, delta);
-  }catch(e){console.error('Finalize error:',e);}
+  }catch(e){finalizing[round]=false;console.error('Finalize error:',e);}
 }
 
 function calcNextRound(current){
-  // Nächster letzter Tag übernächsten Monat (2-Monats-Rhythmus)
+  // Nächster fixer Termin, mindestens ein Monat nach dem aktuellen
+  const min=new Date(current+'T00:00:00');min.setDate(min.getDate()+31);
+  const fixed=FUTURE_DATES.find(d=>d>isoLocal(min));
+  if(fixed)return fixed;
+  // Danach: letzter Tag des übernächsten Monats
   const d=new Date(current+'T00:00:00');
-  d.setMonth(d.getMonth()+2);
-  // Letzter Tag dieses Monats
-  const last=new Date(d.getFullYear(), d.getMonth()+1, 0);
-  return last.toISOString().slice(0,10);
+  return isoLocal(new Date(d.getFullYear(), d.getMonth()+3, 0));
 }
 
 function showWinnerBanner(winner, delta){
@@ -1033,7 +1057,7 @@ function startRoulette(winner){
 
 
 // ── Foto Upload ──────────────────────────────────────────────────
-async function uploadFoto(input){
+async function uploadFoto(input,round=CURRENT_ROUND){
   const file=input.files[0];
   if(!file)return;
   const progress=document.getElementById('fotoProgress');
@@ -1041,7 +1065,7 @@ async function uploadFoto(input){
   if(progress){progress.classList.remove('hidden');}
   try{
     const compressed=await compressImage(file,900);
-    const key=(CURRENT_ROUND+'_'+currentUser).replace(/-/g,'_');
+    const key=(round+'_'+currentUser).replace(/-/g,'_');
     const ref=storage.ref('fotos/'+key+'.jpg');
     const task=ref.put(compressed);
     task.on('state_changed',
