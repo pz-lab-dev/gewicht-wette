@@ -525,8 +525,9 @@ function renderEingabe(){
   let inputArea='';
   const typed=document.getElementById('wInput')?.value||''; // Getipptes beim Neuzeichnen behalten
   const lastRound=HISTORICAL[HISTORICAL.length-1];
-  if(!inputDay&&lastRound&&lastRound.date===isoLocal(new Date())){
-    // Runde heute abgeschlossen: Waagefoto kann noch nachgereicht werden
+  const fotoBis=new Date();fotoBis.setDate(fotoBis.getDate()-7);
+  if(!inputDay&&lastRound&&lastRound.date>=isoLocal(fotoBis)){
+    // Runde abgeschlossen: Waagefoto kann noch 7 Tage nachgereicht werden
     const url=fotoData[(lastRound.date+'_'+currentUser).replace(/-/g,'_')];
     inputArea=`<div class="card">
       <div class="done-box">✅ Runde vom ${fmtDate(lastRound.date)} ist abgeschlossen.</div>
@@ -817,7 +818,16 @@ function renderAdmin(){
       </td>
     </tr>`;
   });
-  el.innerHTML=`
+  const fehlend=CURRENT_ROUND<=isoLocal(new Date())&&submissionsRound===CURRENT_ROUND?getPending():[];
+  const nachtrag=fehlend.length?`<div class="card">
+      <h3>✍️ Gewicht nachtragen — ${fmtDate(CURRENT_ROUND)}</h3>
+      <div class="form-grid">
+        <div class="field"><label>Spieler</label><select id="nPlayer">${fehlend.map(p=>`<option>${p}</option>`).join('')}</select></div>
+        <div class="field"><label>Gewicht (kg)</label><input type="number" id="nWeight" step="0.1" min="30" max="300" placeholder="0.0" inputmode="decimal"></div>
+      </div>
+      <button class="btn-sm" onclick="adminNachtragen()">Nachtragen</button>
+    </div>`:'';
+  el.innerHTML=nachtrag+`
     <div class="card">
       <h3>🔧 Admin <span class="admin-badge">Nur PZu</span></h3>
 
@@ -891,6 +901,18 @@ async function deleteRow(date){
     await db.ref('historical/'+date.replace(/-/g,'_')).set({date, _deleted:true});
     await db.ref('notes/'+date.replace(/-/g,'_')).remove();
     alert('✅ Runde '+fmtDate(date)+' gelöscht.');
+  }catch(e){alert('Fehler: '+e.message);}
+}
+
+async function adminNachtragen(){
+  const p=document.getElementById('nPlayer').value;
+  const val=parseFloat(document.getElementById('nWeight').value);
+  if(!val||val<30||val>300){alert('Bitte ein gültiges Gewicht eingeben.');return;}
+  if(submissions[p]!==undefined){alert(p+' ist bereits eingetragen.');return;}
+  if(!confirm(`${val.toFixed(1)} kg für ${p} in der Runde vom ${fmtDate(CURRENT_ROUND)} eintragen?`))return;
+  try{
+    await db.ref(`rounds/${CURRENT_ROUND}/${p}`).set(val);
+    switchTab('eingabe',document.querySelector('.tab')); // löst den Rundenabschluss aus, wenn alle da sind
   }catch(e){alert('Fehler: '+e.message);}
 }
 
@@ -1070,7 +1092,16 @@ async function uploadFoto(input,round=CURRENT_ROUND){
     const task=ref.put(compressed);
     task.on('state_changed',
       snap=>{if(bar)bar.style.width=(snap.bytesTransferred/snap.totalBytes*100)+'%';},
-      err=>{alert('Upload Fehler: '+err.message);if(progress)progress.classList.add('hidden');},
+      async err=>{
+        // Storage nicht verfügbar (z.B. Kontingent/Abrechnung): Foto klein in der Datenbank ablegen
+        console.warn('Storage-Fehler, speichere in Datenbank:',err);
+        try{
+          const small=await compressImage(file,600,0.6);
+          await db.ref('fotos/'+key).set(await blobToDataURL(small));
+          renderEingabe();
+        }catch(e){alert('Upload Fehler: '+e.message);}
+        if(progress)progress.classList.add('hidden');
+      },
       async()=>{
         const url=await ref.getDownloadURL();
         await db.ref('fotos/'+key).set(url);
@@ -1081,7 +1112,16 @@ async function uploadFoto(input,round=CURRENT_ROUND){
   }catch(e){alert('Fehler: '+e.message);if(progress)progress.classList.add('hidden');}
 }
 
-function compressImage(file,maxWidth){
+function blobToDataURL(blob){
+  return new Promise((resolve,reject)=>{
+    const rd=new FileReader();
+    rd.onload=()=>resolve(rd.result);
+    rd.onerror=()=>reject(new Error('Foto konnte nicht gelesen werden.'));
+    rd.readAsDataURL(blob);
+  });
+}
+
+function compressImage(file,maxWidth,quality=0.85){
   return new Promise(resolve=>{
     const reader=new FileReader();
     reader.onload=e=>{
@@ -1092,7 +1132,7 @@ function compressImage(file,maxWidth){
         if(w>maxWidth){h=h*(maxWidth/w);w=maxWidth;}
         canvas.width=w;canvas.height=h;
         canvas.getContext('2d').drawImage(img,0,0,w,h);
-        canvas.toBlob(blob=>resolve(blob),'image/jpeg',0.85);
+        canvas.toBlob(blob=>resolve(blob),'image/jpeg',quality);
       };
       img.src=e.target.result;
     };
